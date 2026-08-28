@@ -9,11 +9,19 @@ import (
 	"fmt"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/teslamotors/vehicle-command/pkg/protocol"
 	carserver "github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/carserver"
 	universal "github.com/teslamotors/vehicle-command/pkg/protocol/protobuf/universalmessage"
+)
+
+const (
+	// Tesla's published car_server.proto currently omits the Boombox action, but vehicles accept it
+	// as VehicleAction field 64. The nested BoomboxAction message contains uint32 sound as field 1.
+	boomboxActionFieldNumber protowire.Number = 64
+	boomboxSoundFieldNumber  protowire.Number = 1
 )
 
 func (v *Vehicle) getCarServerResponse(ctx context.Context, action *carserver.Action_VehicleAction) (*carserver.Response, error) {
@@ -109,6 +117,25 @@ func (v *Vehicle) SetVolume(ctx context.Context, volume float32) error {
 					},
 				},
 			},
+		})
+}
+
+// RemoteBoombox plays a sound through the vehicle's external speaker using the signed Infotainment
+// command protocol. Tesla currently documents sound 0 for a random fart and 2000 for the locate
+// ping. The wire field is intentionally encoded as an unknown protobuf field because Tesla's
+// published car_server.proto omits the BoomboxAction definition.
+func (v *Vehicle) RemoteBoombox(ctx context.Context, sound uint32) error {
+	boomboxAction := protowire.AppendTag(nil, boomboxSoundFieldNumber, protowire.VarintType)
+	boomboxAction = protowire.AppendVarint(boomboxAction, uint64(sound))
+
+	vehicleAction := &carserver.VehicleAction{}
+	unknown := protowire.AppendTag(nil, boomboxActionFieldNumber, protowire.BytesType)
+	unknown = protowire.AppendBytes(unknown, boomboxAction)
+	vehicleAction.ProtoReflect().SetUnknown(unknown)
+
+	return v.executeCarServerAction(ctx,
+		&carserver.Action_VehicleAction{
+			VehicleAction: vehicleAction,
 		})
 }
 
