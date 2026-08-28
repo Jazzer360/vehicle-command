@@ -68,7 +68,14 @@ func ExtractCommandAction(ctx context.Context, command string, params RequestPar
 		}
 		return func(v *vehicle.Vehicle) error { return v.SetVolume(ctx, float32(volume)) }, nil
 	case "remote_boombox":
-		return nil, ErrCommandNotImplemented
+		sound, err := params.getNumber("sound", false)
+		if err != nil {
+			return nil, err
+		}
+		if sound < 0 || sound > float64(^uint32(0)) || sound != float64(uint32(sound)) {
+			return nil, invalidParamError("sound")
+		}
+		return func(v *vehicle.Vehicle) error { return v.RemoteBoombox(ctx, uint32(sound)) }, nil
 	case "media_next_fav":
 		return func(v *vehicle.Vehicle) error { return v.MediaNextFavorite(ctx) }, nil
 	case "media_prev_fav":
