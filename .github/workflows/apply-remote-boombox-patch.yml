@@ -1,0 +1,55 @@
+name: Apply remote boombox patch
+
+on:
+  push:
+    branches:
+      - feature/remote-boombox
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/remote-boombox
+
+      - name: Patch proxy command routing
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          path = Path("pkg/proxy/command.go")
+          text = path.read_text()
+          old = '''\tcase "remote_boombox":
+          \t\treturn nil, ErrCommandNotImplemented'''
+          new = '''\tcase "remote_boombox":
+          \t\tsound, err := params.getNumber("sound", false)
+          \t\tif err != nil {
+          \t\t\treturn nil, err
+          \t\t}
+          \t\tif sound < 0 || sound > float64(^uint32(0)) || sound != float64(uint32(sound)) {
+          \t\t\treturn nil, invalidParamError("sound")
+          \t\t}
+          \t\treturn func(v *vehicle.Vehicle) error { return v.RemoteBoombox(ctx, uint32(sound)) }, nil'''
+          if old not in text:
+              raise SystemExit("expected remote_boombox implementation not found")
+          path.write_text(text.replace(old, new, 1))
+          PY
+          gofmt -w pkg/proxy/command.go pkg/proxy/boombox_test.go pkg/vehicle/infotainment.go
+
+      - name: Run focused tests
+        run: go test ./pkg/proxy ./pkg/vehicle
+
+      - name: Commit patch and remove temporary workflow
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm .github/workflows/apply-remote-boombox-patch.yml
+          git add pkg/proxy/command.go pkg/proxy/boombox_test.go pkg/vehicle/infotainment.go
+          git commit -m "Wire remote boombox through signed proxy"
+          git push origin HEAD:feature/remote-boombox
